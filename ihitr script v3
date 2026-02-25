@@ -1,0 +1,270 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+local Lighting = game:GetService("Lighting")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+local VIM = game:GetService("VirtualInputManager")
+
+local player = Players.LocalPlayer
+local camera = Workspace.CurrentCamera
+local scrapFolder = Workspace:WaitForChild("Nature"):WaitForChild("METALSCRAP")
+
+-- Globally hide the real cursor
+UserInputService.MouseIconEnabled = false
+
+----------------------------------------------------------------
+-- SETTINGS & VARIABLES
+----------------------------------------------------------------
+local MIN_SPEED, MAX_SPEED = 17, 250
+local currentWalkSpeed = 17
+local currentFlySpeed = 50
+local FLY_SPEED_STEP = 15 
+local MAX_FLY_SPEED = 500
+local MIN_FLY_SPEED = 10
+
+local isFlying, isFullbright, mouseUnlocked = false, false, false
+local bodyVel, bodyGyro
+
+local SCRAP_SETTINGS = {
+    ["MetalScrap5"] = Color3.fromRGB(0, 255, 0),
+    ["MetalScrap10"] = Color3.fromRGB(180, 200, 50),
+    ["MetalScrap25"] = "Rainbow"
+}
+
+local originalSettings = {
+    Brightness = Lighting.Brightness,
+    ClockTime = Lighting.ClockTime,
+    FogEnd = Lighting.FogEnd,
+    GlobalShadows = Lighting.GlobalShadows,
+    Ambient = Lighting.Ambient
+}
+
+----------------------------------------------------------------
+-- UI CONSTRUCTION
+----------------------------------------------------------------
+local screenGui = Instance.new("ScreenGui", player:WaitForChild("PlayerGui"))
+screenGui.Name = "UltimateControlGui"
+screenGui.ResetOnSpawn = false
+screenGui.DisplayOrder = 999
+screenGui.IgnoreGuiInset = true -- CRITICAL FOR ALIGNMENT
+
+-- RGB CUSTOM CURSOR
+local customCursor = Instance.new("Frame", screenGui)
+customCursor.Size = UDim2.new(0, 8, 0, 8) -- Slightly larger for visibility
+customCursor.AnchorPoint = Vector2.new(0.5, 0.5)
+customCursor.BackgroundColor3 = Color3.new(1, 1, 1)
+customCursor.BorderSizePixel = 0
+customCursor.Visible = false
+customCursor.ZIndex = 10
+Instance.new("UICorner", customCursor).CornerRadius = UDim.new(1, 0)
+local cursorStroke = Instance.new("UIStroke", customCursor)
+cursorStroke.Thickness = 2
+
+-- BOTTOM BAR
+local walkFrame = Instance.new("Frame", screenGui)
+walkFrame.Size = UDim2.new(0, 250, 0, 12)
+walkFrame.Position = UDim2.new(0.5, -125, 0.85, 0)
+walkFrame.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+Instance.new("UICorner", walkFrame)
+local frameStroke = Instance.new("UIStroke", walkFrame)
+frameStroke.Thickness = 2
+
+local sliderBtn = Instance.new("TextButton", walkFrame)
+sliderBtn.Size = UDim2.new(0, 18, 0, 24)
+sliderBtn.Position = UDim2.new(0, 0, 0.5, -12)
+sliderBtn.Text = ""
+Instance.new("UICorner", sliderBtn)
+
+local walkLabel = Instance.new("TextLabel", walkFrame)
+walkLabel.Size = UDim2.new(0, 600, 0, 25)
+walkLabel.Position = UDim2.new(0.5, -300, -2.5, 0)
+walkLabel.BackgroundTransparency = 1
+walkLabel.Font = Enum.Font.Code
+walkLabel.TextSize = 13
+walkLabel.Text = "WalkSpeed: 17 | [B] Teleport To Sami | [F] Fly | [G] Collect All Scrap | [H] Fullbright | [Y] Unlock Cursor"
+
+-- TRACKER (DRAGGABLE)
+local trackerFrame = Instance.new("Frame", screenGui)
+trackerFrame.Size = UDim2.new(0, 240, 0, 100)
+trackerFrame.Position = UDim2.new(1.067, -240, 0.01, 0)
+trackerFrame.AnchorPoint = Vector2.new(1, 0)
+trackerFrame.BackgroundColor3 = Color3.new(0, 0, 0)
+trackerFrame.BackgroundTransparency = 0.5
+trackerFrame.Active = true
+Instance.new("UICorner", trackerFrame)
+local trackerStroke = Instance.new("UIStroke", trackerFrame)
+trackerStroke.Thickness = 1.5
+
+local trackerLabel = Instance.new("TextLabel", trackerFrame)
+trackerLabel.Size = UDim2.new(1, -20, 1, -10)
+trackerLabel.Position = UDim2.new(0, 10, 0, 5)
+trackerLabel.BackgroundTransparency = 1
+trackerLabel.Font = Enum.Font.Code
+trackerLabel.TextSize = 14
+trackerLabel.RichText = true
+trackerLabel.TextXAlignment = Enum.TextXAlignment.Left
+trackerLabel.TextYAlignment = Enum.TextYAlignment.Top
+
+----------------------------------------------------------------
+-- RGB & LOGIC LOOPS
+----------------------------------------------------------------
+local function applyHighlight(obj, color)
+    local h = obj:FindFirstChild("ESPHighlight") or Instance.new("Highlight")
+    h.Name = "ESPHighlight"
+    h.FillTransparency = 0.5
+    h.OutlineTransparency = 0
+    h.Parent = obj
+    
+    if color == "Rainbow" then
+        h.FillColor = Color3.fromHSV((tick() * 0.5) % 1, 0.8, 1)
+        h.OutlineColor = Color3.fromHSV((tick() * 0.5) % 1, 1, 1)
+    else
+        h.FillColor = color
+        h.OutlineColor = color
+    end
+end
+
+task.spawn(function()
+    while true do
+        for _, n in ipairs({"Watchers", "Watchers_Anger"}) do
+            local f = Workspace:FindFirstChild(n)
+            if f then f:ClearAllChildren() end
+        end
+        for _, name in ipairs({"Mother", "RageEnternal"}) do
+            local e = Workspace:FindFirstChild(name)
+            if e then applyHighlight(e, Color3.new(1, 1, 1)) end
+        end
+        local counts, totalVal, items, unique = {}, 0, 0, 0
+        for _, obj in ipairs(scrapFolder:GetChildren()) do
+            local color = SCRAP_SETTINGS[obj.Name]
+            if color and obj:IsA("BasePart") and obj.Transparency == 0 then
+                applyHighlight(obj, color)
+                if not counts[obj.Name] then unique = unique + 1 end
+                counts[obj.Name] = (counts[obj.Name] or 0) + 1
+                totalVal = totalVal + (tonumber(obj.Name:match("%d+")) or 0)
+                items = items + 1
+            end
+        end
+        trackerFrame.Size = UDim2.new(0, 240, 0, 60 + (unique * 18))
+        local txt = "<b>[ MAP INVENTORY ]</b>\n"
+        for n, c in pairs(counts) do txt = txt .. n .. ": " .. c .. "\n" end
+        trackerLabel.Text = txt .. string.format("\nItems: %d | Total: %d", items, totalVal)
+        task.wait(0.5)
+    end
+end)
+
+RunService.RenderStepped:Connect(function()
+    local rainbow = Color3.fromHSV((tick() * 0.2) % 1, 0.5, 1)
+    frameStroke.Color = rainbow
+    trackerStroke.Color = rainbow
+    cursorStroke.Color = rainbow
+    sliderBtn.BackgroundColor3 = rainbow
+    walkLabel.TextColor3 = rainbow
+    trackerLabel.TextColor3 = rainbow
+    
+    -- Fixed Cursor Alignment
+    customCursor.Visible = mouseUnlocked
+    if mouseUnlocked then
+        local mPos = UserInputService:GetMouseLocation()
+        customCursor.Position = UDim2.new(0, mPos.X, 0, mPos.Y)
+    end
+    
+    if isFullbright then
+        Lighting.Brightness, Lighting.ClockTime, Lighting.FogEnd = 2, 14, 100000
+        Lighting.GlobalShadows, Lighting.Ambient = false, Color3.new(1,1,1)
+    end
+    
+    local char = player.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    
+    if isFlying and bodyVel and bodyGyro and root then
+        local dir = Vector3.zero
+        if UserInputService:IsKeyDown(Enum.KeyCode.W) then dir += camera.CFrame.LookVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.S) then dir -= camera.CFrame.LookVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.A) then dir -= camera.CFrame.RightVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.D) then dir += camera.CFrame.RightVector end
+        bodyVel.Velocity = dir * currentFlySpeed
+        bodyGyro.CFrame = camera.CFrame
+    elseif hum then
+        hum.WalkSpeed = currentWalkSpeed
+    end
+end)
+
+----------------------------------------------------------------
+-- DRAG & INPUT LOGIC
+----------------------------------------------------------------
+local draggingSlider, draggingTracker, dragStart, startPos = false, false, nil, nil
+sliderBtn.MouseButton1Down:Connect(function() draggingSlider = true end)
+trackerFrame.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        draggingTracker = true dragStart = input.Position startPos = trackerFrame.Position
+    end
+end)
+UserInputService.InputEnded:Connect(function(input) 
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then draggingSlider, draggingTracker = false, false end 
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if draggingTracker and input.UserInputType == Enum.UserInputType.MouseMovement then
+        local delta = input.Position - dragStart
+        trackerFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    elseif draggingSlider and input.UserInputType == Enum.UserInputType.MouseMovement then
+        local mPos = UserInputService:GetMouseLocation()
+        local rel = math.clamp((mPos.X - walkFrame.AbsolutePosition.X) / walkFrame.AbsoluteSize.X, 0, 1)
+        sliderBtn.Position = UDim2.new(rel, -9, 0.5, -12)
+        currentWalkSpeed = math.floor(MIN_SPEED + (rel * (MAX_SPEED - MIN_SPEED)))
+        walkLabel.Text = "WalkSpeed: " .. currentWalkSpeed .. " | [B] Teleport To Sami | [F] Fly | [G] Collect All Scrap | [H] Fullbright | [Y] Unlock Cursor"
+    end
+end)
+
+UserInputService.InputBegan:Connect(function(input, processed)
+    if processed and input.KeyCode ~= Enum.KeyCode.Y then return end
+    if input.KeyCode == Enum.KeyCode.G then
+        local char = player.Character local root = char and char:FindFirstChild("HumanoidRootPart")
+        if not root then return end local originalPos = root.CFrame
+        local targets = {} for _, obj in ipairs(scrapFolder:GetChildren()) do
+            local p = obj:FindFirstChildWhichIsA("ProximityPrompt")
+            if p and obj.Transparency == 0 then table.insert(targets, p) end
+        end
+        for _, p in ipairs(targets) do
+            if p.Parent.Transparency > 0 then continue end
+            p.HoldDuration = 0.001
+            root.CFrame = CFrame.lookAt(p.Parent.Position + Vector3.new(0, 4, 0), p.Parent.Position)
+            root.Velocity = Vector3.zero
+            task.wait(0.08) VIM:SendKeyEvent(true, Enum.KeyCode.E, false, game) task.wait(0.01) VIM:SendKeyEvent(false, Enum.KeyCode.E, false, game) task.wait(0.05)
+        end
+        root.CFrame = originalPos
+    elseif input.KeyCode == Enum.KeyCode.Y then
+        mouseUnlocked = not mouseUnlocked
+        sliderBtn.Modal = mouseUnlocked
+    elseif input.KeyCode == Enum.KeyCode.B then
+        local sami = Workspace:FindFirstChild("Sellers") and Workspace.Sellers:FindFirstChild("Sami")
+        if player.Character and sami then player.Character:PivotTo(sami:GetPivot() * CFrame.new(0, 0, -3)) end
+    elseif input.KeyCode == Enum.KeyCode.F then
+        isFlying = not isFlying local char = player.Character local hum = char and char:FindFirstChildOfClass("Humanoid") local root = char and char:FindFirstChild("HumanoidRootPart")
+        if isFlying and root and hum then
+            hum.PlatformStand = true
+            bodyGyro = Instance.new("BodyGyro", root) bodyGyro.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
+            bodyVel = Instance.new("BodyVelocity", root) bodyVel.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+        elseif not isFlying and hum then
+            hum.PlatformStand = false
+            if bodyGyro then bodyGyro:Destroy() end if bodyVel then bodyVel:Destroy() end
+        end
+    elseif input.KeyCode == Enum.KeyCode.H then
+        isFullbright = not isFullbright
+        if not isFullbright then
+            Lighting.Brightness, Lighting.ClockTime = originalSettings.Brightness, originalSettings.ClockTime
+            Lighting.FogEnd, Lighting.GlobalShadows = originalSettings.FogEnd, originalSettings.GlobalShadows
+            Lighting.Ambient = originalSettings.Ambient
+        end
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseWheel then
+        currentFlySpeed = math.clamp(currentFlySpeed + (input.Position.Z > 0 and FLY_SPEED_STEP or -FLY_SPEED_STEP), MIN_FLY_SPEED, MAX_FLY_SPEED)
+    end
+end)
